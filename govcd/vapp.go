@@ -1520,16 +1520,13 @@ func (vapp *VApp) getTenantContext() (*TenantContext, error) {
 	return parentVdc.getTenantContext()
 }
 
-// RenewLease updates the lease terms for the vApp
+// RenewLease updates the lease terms for the vApp. The request is sent even when the
+// terms are the same as the current ones, as VCD then restarts the lease from the
+// current time.
 func (vapp *VApp) RenewLease(deploymentLeaseInSeconds, storageLeaseInSeconds int) error {
 
 	href := ""
 	if vapp.VApp.LeaseSettingsSection != nil {
-		if vapp.VApp.LeaseSettingsSection.DeploymentLeaseInSeconds == deploymentLeaseInSeconds &&
-			vapp.VApp.LeaseSettingsSection.StorageLeaseInSeconds == storageLeaseInSeconds {
-			// Requested parameters are the same as existing parameters: exit without updating
-			return nil
-		}
 		href = vapp.VApp.LeaseSettingsSection.HREF
 	}
 	if href == "" {

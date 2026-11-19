@@ -295,15 +295,13 @@ func (vcdClient *VCDClient) QuerySynchronizedVmInVAppTemplateByHref(vAppTemplate
 	return vmRecord, nil
 }
 
-// RenewLease updates the lease terms for the vAppTemplate
+// RenewLease updates the lease terms for the vAppTemplate. The request is sent even when
+// the term is the same as the current one, as VCD then restarts the lease from the
+// current time.
 func (vAppTemplate *VAppTemplate) RenewLease(storageLeaseInSeconds int) error {
 
 	href := ""
 	if vAppTemplate.VAppTemplate.LeaseSettingsSection != nil {
-		if vAppTemplate.VAppTemplate.LeaseSettingsSection.StorageLeaseInSeconds == storageLeaseInSeconds {
-			// Requested parameters are the same as existing parameters: exit without updating
-			return nil
-		}
 		href = vAppTemplate.VAppTemplate.LeaseSettingsSection.HREF
 	}
 	if href == "" {
