@@ -7,6 +7,7 @@ package util
 import (
 	"archive/tar"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -65,6 +66,9 @@ func Unpack(tarFile string) ([]string, string, error) {
 
 		// the target location where the dir/newFile should be created
 		target := filepath.Join(dst, sanitizedName(header.Name))
+		if !isPathInside(dst, target) {
+			return filePaths, dst, fmt.Errorf("tar entry %q resolves outside of the extraction directory", header.Name)
+		}
 		Logger.Printf("[TRACE] extracting newFile: %s \n", target)
 
 		// check the newFile type
@@ -78,19 +82,14 @@ func Unpack(tarFile string) ([]string, string, error) {
 				}
 			}
 
-		case tar.TypeSymlink:
-			if header.Linkname != "" {
-				err := os.Symlink(header.Linkname, target)
-				if err != nil {
-					return filePaths, dst, err
-				}
-			} else {
-				return filePaths, dst, errors.New("file %s is a symlink, but no link information was provided")
-			}
+		// symlinks are never needed to unpack OVA/OVF content and are a known vector for writing
+		// outside of the extraction directory, therefore they are rejected
+		case tar.TypeSymlink, tar.TypeLink:
+			return filePaths, dst, fmt.Errorf("tar entry %q is a link, which is not supported", header.Name)
 
 			// if it's a newFile create it
 		case tar.TypeReg:
-			newFile, err := os.OpenFile(filepath.Clean(target), os.O_CREATE|os.O_RDWR, os.FileMode(header.Mode))
+			newFile, err := os.OpenFile(filepath.Clean(target), os.O_CREATE|os.O_RDWR, os.FileMode(header.Mode).Perm())
 			if err != nil {
 				return filePaths, dst, err
 			}
@@ -134,6 +133,15 @@ func isExtractedFileValid(file *os.File, expectedFileSize int64) error {
 		}
 	}
 	return nil
+}
+
+// isPathInside returns true if path, once cleaned, is dir itself or located below it
+func isPathInside(dir, path string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
 func sanitizedName(filename string) string {
