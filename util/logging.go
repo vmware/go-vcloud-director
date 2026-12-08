@@ -255,13 +255,9 @@ func SanitizedHeader(inputHeader http.Header) http.Header {
 	for key, value := range inputHeader {
 		// Explicitly mask only token in SIGN token so that other details are not obfuscated
 		// Header format: SIGN token="`+base64GzippedSignToken+`",org="`+org+`"
-		if (key == "authorization" || key == "Authorization") && len(value) == 1 &&
-			strings.HasPrefix(value[0], "SIGN") && !LogPasswords {
-
+		if strings.EqualFold(key, "authorization") && len(value) == 1 && strings.HasPrefix(value[0], "SIGN") {
 			re := regexp.MustCompile(`(SIGN token=")([^"]*)(.*)`)
-			out := re.ReplaceAllString(value[0], `${1}********${3}"`)
-
-			Logger.Printf("\t%s: %s\n", key, out)
+			sanitizedHeader[key] = []string{re.ReplaceAllString(value[0], `${1}********${3}`)}
 			// Do not perform any post processing on this header
 			continue
 		}
