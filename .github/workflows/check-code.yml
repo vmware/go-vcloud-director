@@ -1,6 +1,9 @@
 name: check-code
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Check
@@ -10,13 +13,13 @@ jobs:
 
     steps:
 
-    - name: Set up Go 1.x
-      uses: actions/setup-go@v3
-      with:
-        go-version: '1.22'
+    - name: Checkout
+      uses: actions/checkout@v7.0.1
 
-    - name: Check out code into the Go module directory
-      uses: actions/checkout@v3
+    - name: Setup Go
+      uses: actions/setup-go@v7.1.0
+      with:
+        go-version-file: 'go.mod'
 
     - name: licensecheck
       run: make licensecheck
