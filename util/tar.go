@@ -66,7 +66,8 @@ func Unpack(tarFile string) ([]string, string, error) {
 
 		// the target location where the dir/newFile should be created
 		target := filepath.Join(dst, sanitizedName(header.Name))
-		if !isPathInside(dst, target) {
+		// explicit prefix check, so that the entry can't resolve outside of the extraction directory
+		if target != filepath.Clean(dst) && !strings.HasPrefix(target, filepath.Clean(dst)+string(os.PathSeparator)) {
 			return filePaths, dst, fmt.Errorf("tar entry %q resolves outside of the extraction directory", header.Name)
 		}
 		Logger.Printf("[TRACE] extracting newFile: %s \n", target)
@@ -133,15 +134,6 @@ func isExtractedFileValid(file *os.File, expectedFileSize int64) error {
 		}
 	}
 	return nil
-}
-
-// isPathInside returns true if path, once cleaned, is dir itself or located below it
-func isPathInside(dir, path string) bool {
-	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
 func sanitizedName(filename string) string {

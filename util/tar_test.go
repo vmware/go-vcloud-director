@@ -8,6 +8,7 @@ import (
 	"archive/tar"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -69,7 +70,7 @@ func TestUnpackValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 1 || !isPathInside(dst, paths[0]) {
+	if len(paths) != 1 || !strings.HasPrefix(paths[0], dst+string(os.PathSeparator)) {
 		t.Fatalf("unexpected extracted paths: %v", paths)
 	}
 }
