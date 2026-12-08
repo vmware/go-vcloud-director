@@ -13,7 +13,7 @@ import (
 
 func writeTestTar(t *testing.T, headers []*tar.Header, content string) string {
 	file := filepath.Join(t.TempDir(), "test.tar")
-	f, err := os.Create(file)
+	f, err := os.Create(filepath.Clean(file))
 	if err != nil {
 		t.Fatal(err)
 	}
