@@ -5,6 +5,7 @@
 package util
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -137,4 +138,18 @@ func init() {
 	_ = os.Setenv(envLogSkipHttpResp, "")
 	_ = os.Setenv(envLogSkipTagList, "")
 	_ = os.Setenv(envLogFileName, "")
+}
+
+func TestSanitizedHeaderSign(t *testing.T) {
+	LogPasswords = false
+	h := http.Header{}
+	h["Authorization"] = []string{`SIGN token="secret",org="myorg"`}
+	h["X-Vcloud-Authorization"] = []string{"secret"}
+	got := SanitizedHeader(h)
+	if v := got["Authorization"]; len(v) != 1 || v[0] != `SIGN token="********",org="myorg"` {
+		t.Errorf("unexpected Authorization header: %v", v)
+	}
+	if v := got["X-Vcloud-Authorization"]; len(v) != 1 || v[0] != "********" {
+		t.Errorf("unexpected X-Vcloud-Authorization header: %v", v)
+	}
 }
