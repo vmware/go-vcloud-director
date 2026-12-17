@@ -312,7 +312,15 @@ func nsxtNatRuleChecks(natRuleDefinition *types.NsxtNatRule, edge *NsxtEdgeGatew
 	natRuleDefinition.Priority = createdNatRule.NsxtNatRule.Priority           // Priority returns default value (0) for VCD 10.2.2+
 	natRuleDefinition.FirewallMatch = createdNatRule.NsxtNatRule.FirewallMatch // FirewallMatch returns default value (MATCH_INTERNAL_ADDRESS) for VCD 10.2.2+
 	natRuleDefinition.Version = createdNatRule.NsxtNatRule.Version             // Version will always be populated afterwards
+	if natRuleDefinition.RuleType != "" && createdNatRule.NsxtNatRule.RuleType == "" {
+		check.Assert(createdNatRule.NsxtNatRule.Type, Equals, natRuleDefinition.RuleType)
+		natRuleDefinition.RuleType = ""
+	}
 	natRuleDefinition.Type = createdNatRule.NsxtNatRule.Type
+	if natRuleDefinition.PolicyBasedVpnMode == "" && createdNatRule.NsxtNatRule.PolicyBasedVpnMode != "" {
+		check.Assert(createdNatRule.NsxtNatRule.PolicyBasedVpnMode, Equals, "BYPASS")
+		natRuleDefinition.PolicyBasedVpnMode = "BYPASS"
+	}
 
 	check.Assert(createdNatRule.NsxtNatRule, DeepEquals, natRuleDefinition)
 

@@ -21,8 +21,7 @@ import (
 // SNAT and NO_SNAT - inside traffic going outside
 // More docs in https://docs.vmware.com/en/VMware-Cloud-Director/10.2/VMware-Cloud-Director-Tenant-Portal-Guide/GUID-9E43E3DC-C028-47B3-B7CA-59F0ED40E0A6.html
 //
-// Note. This structure and all its API calls will require at least API version 34.0, but will elevate it to 35.2 if
-// possible because API 35.2 introduces support for 2 new fields FirewallMatch and Priority.
+// On servers supporting API 39.1, use the v2 NAT endpoint to include policy-based VPN settings.
 type NsxtNatRule struct {
 	NsxtNatRule *types.NsxtNatRule
 	client      *Client
@@ -30,11 +29,83 @@ type NsxtNatRule struct {
 	edgeGatewayId string
 }
 
+const natRuleV2Endpoint = types.OpenApiPathVersion2_0_0 + types.OpenApiEndpointNsxtNatRules
+
+func (client *Client) natRuleEndpoint() (string, string, error) {
+	if client.APIVCDMaxVersionIs(">= 39.1") {
+		return natRuleV2Endpoint, "39.1", nil
+	}
+	endpoint := types.OpenApiPathVersion1_0_0 + types.OpenApiEndpointNsxtNatRules
+	version, err := client.getOpenApiHighestElevatedVersion(endpoint)
+	return endpoint, version, err
+}
+
+// The v2 API uses active in place of enabled. Shadow the embedded JSON field
+// so that exactly one of the two is sent, including for disabled rules.
+type natRuleWire struct {
+	types.NsxtNatRule
+	Enabled *bool `json:"enabled,omitempty"`
+	Active  *bool `json:"active,omitempty"`
+}
+
+func (w *natRuleWire) rule() *types.NsxtNatRule {
+	if w.Active != nil {
+		w.NsxtNatRule.Enabled = *w.Active
+	} else if w.Enabled != nil {
+		w.NsxtNatRule.Enabled = *w.Enabled
+	}
+	// Some API responses include the default even for unrelated NAT types.
+	if w.Type != types.NsxtNatRuleTypeDnat && w.Type != types.NsxtNatRuleTypeNoDnat && w.Type != "" {
+		w.PolicyBasedVpnMode = ""
+	}
+	return &w.NsxtNatRule
+}
+
+func natRulePayload(endpoint string, config, current *types.NsxtNatRule) (*natRuleWire, error) {
+	// Work on a copy so a caller can reuse its original configuration.
+	w := &natRuleWire{NsxtNatRule: *config}
+	if endpoint != natRuleV2Endpoint {
+		if config.PolicyBasedVpnMode != "" {
+			return nil, fmt.Errorf("policyBasedVpnMode requires VCD API 39.1 or later")
+		}
+		w.Enabled = &w.NsxtNatRule.Enabled
+		return w, nil
+	}
+
+	w.Active = &w.NsxtNatRule.Enabled
+	if w.Type == "" {
+		w.Type = w.RuleType
+	}
+	w.RuleType = ""
+	if current != nil {
+		if w.Version == nil {
+			w.Version = current.Version
+		}
+		if w.Version == nil || w.Version.Version == nil {
+			return nil, fmt.Errorf("missing NAT rule version for update")
+		}
+		if w.AppliedTo == nil {
+			w.AppliedTo = current.AppliedTo
+		}
+		if w.PolicyBasedVpnMode == "" {
+			w.PolicyBasedVpnMode = current.PolicyBasedVpnMode
+		}
+	}
+	if w.PolicyBasedVpnMode != "" {
+		if w.Type != types.NsxtNatRuleTypeDnat && w.Type != types.NsxtNatRuleTypeNoDnat {
+			return nil, fmt.Errorf("policyBasedVpnMode is only supported for DNAT and NO_DNAT")
+		}
+		if w.PolicyBasedVpnMode != "MATCH" && w.PolicyBasedVpnMode != "BYPASS" {
+			return nil, fmt.Errorf("invalid policyBasedVpnMode %q, expected MATCH or BYPASS", w.PolicyBasedVpnMode)
+		}
+	}
+	return w, nil
+}
+
 // GetAllNatRules retrieves all NAT rules with an optional queryParameters filter.
 func (egw *NsxtEdgeGateway) GetAllNatRules(queryParameters url.Values) ([]*NsxtNatRule, error) {
 	client := egw.client
-	endpoint := types.OpenApiPathVersion1_0_0 + types.OpenApiEndpointNsxtNatRules
-	apiVersion, err := client.getOpenApiHighestElevatedVersion(endpoint)
+	endpoint, apiVersion, err := client.natRuleEndpoint()
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +115,7 @@ func (egw *NsxtEdgeGateway) GetAllNatRules(queryParameters url.Values) ([]*NsxtN
 		return nil, err
 	}
 
-	typeResponses := []*types.NsxtNatRule{{}}
+	var typeResponses []natRuleWire
 	err = client.OpenApiGetAllItems(apiVersion, urlRef, queryParameters, &typeResponses, nil)
 	if err != nil {
 		return nil, err
@@ -54,7 +125,7 @@ func (egw *NsxtEdgeGateway) GetAllNatRules(queryParameters url.Values) ([]*NsxtN
 	wrappedResponses := make([]*NsxtNatRule, len(typeResponses))
 	for sliceIndex := range typeResponses {
 		wrappedResponses[sliceIndex] = &NsxtNatRule{
-			NsxtNatRule:   typeResponses[sliceIndex],
+			NsxtNatRule:   typeResponses[sliceIndex].rule(),
 			client:        client,
 			edgeGatewayId: egw.EdgeGateway.ID,
 		}
@@ -118,8 +189,7 @@ func (egw *NsxtEdgeGateway) GetNatRuleById(id string) (*NsxtNatRule, error) {
 // There is still a slight risk to retrieve wrong ID if exactly the same rule already exists.
 func (egw *NsxtEdgeGateway) CreateNatRule(natRuleConfig *types.NsxtNatRule) (*NsxtNatRule, error) {
 	client := egw.client
-	endpoint := types.OpenApiPathVersion1_0_0 + types.OpenApiEndpointNsxtNatRules
-	apiVersion, err := client.getOpenApiHighestElevatedVersion(endpoint)
+	endpoint, apiVersion, err := client.natRuleEndpoint()
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +203,11 @@ func (egw *NsxtEdgeGateway) CreateNatRule(natRuleConfig *types.NsxtNatRule) (*Ns
 	// Creating NAT rule must follow different way than usual OpenAPI one because this item has an API bug and
 	// NAT rule ID is not returned after this object is created. The only way to find its ID afterwards is to GET all
 	// items, and manually match it based on rule name, etc.
-	task, err := client.OpenApiPostItemAsync(apiVersion, urlRef, nil, natRuleConfig)
+	payload, err := natRulePayload(endpoint, natRuleConfig, nil)
+	if err != nil {
+		return nil, err
+	}
+	task, err := client.OpenApiPostItemAsync(apiVersion, urlRef, nil, payload)
 	if err != nil {
 		return nil, fmt.Errorf("error creating NSX-T NAT rule: %s", err)
 	}
@@ -163,8 +237,7 @@ func (egw *NsxtEdgeGateway) CreateNatRule(natRuleConfig *types.NsxtNatRule) (*Ns
 // Update allows users to update NSX-T NAT rule
 func (nsxtNat *NsxtNatRule) Update(natRuleConfig *types.NsxtNatRule) (*NsxtNatRule, error) {
 	client := nsxtNat.client
-	endpoint := types.OpenApiPathVersion1_0_0 + types.OpenApiEndpointNsxtNatRules
-	apiVersion, err := client.getOpenApiHighestElevatedVersion(endpoint)
+	endpoint, apiVersion, err := client.natRuleEndpoint()
 	if err != nil {
 		return nil, err
 	}
@@ -178,25 +251,27 @@ func (nsxtNat *NsxtNatRule) Update(natRuleConfig *types.NsxtNatRule) (*NsxtNatRu
 		return nil, err
 	}
 
-	returnObject := &NsxtNatRule{
-		NsxtNatRule:   &types.NsxtNatRule{},
-		client:        client,
-		edgeGatewayId: nsxtNat.edgeGatewayId,
+	payload, err := natRulePayload(endpoint, natRuleConfig, nsxtNat.NsxtNatRule)
+	if err != nil {
+		return nil, err
 	}
-
-	err = client.OpenApiPutItem(apiVersion, urlRef, nil, natRuleConfig, returnObject.NsxtNatRule, nil)
+	var result natRuleWire
+	err = client.OpenApiPutItem(apiVersion, urlRef, nil, payload, &result, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error updating NSX-T NAT Rule: %s", err)
 	}
 
-	return returnObject, nil
+	return &NsxtNatRule{
+		NsxtNatRule:   result.rule(),
+		client:        client,
+		edgeGatewayId: nsxtNat.edgeGatewayId,
+	}, nil
 }
 
 // Delete deletes NSX-T NAT rule
 func (nsxtNat *NsxtNatRule) Delete() error {
 	client := nsxtNat.client
-	endpoint := types.OpenApiPathVersion1_0_0 + types.OpenApiEndpointNsxtNatRules
-	apiVersion, err := client.getOpenApiHighestElevatedVersion(endpoint)
+	endpoint, apiVersion, err := client.natRuleEndpoint()
 	if err != nil {
 		return err
 	}
@@ -254,6 +329,11 @@ func natRulesEqual(first, second *types.NsxtNatRule) bool {
 	// Version - it is something that is automatically handled by API. When creating - you must specify none, but it sets
 	// version to 0. When updating one must specify the last version read, and again it will automatically increment this
 	// value after update. (probably it is meant to avoid concurrent updates)
+	// The API defaults an omitted mode to BYPASS. Never identify a MATCH
+	// rule as the result of creating an otherwise identical default rule.
+	if (first.PolicyBasedVpnMode == "MATCH") != (second.PolicyBasedVpnMode == "MATCH") {
+		return false
+	}
 	if first.Name == second.Name &&
 		first.Enabled == second.Enabled &&
 		first.Description == second.Description &&
