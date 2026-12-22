@@ -324,9 +324,19 @@ func ParseErr(bodyType types.BodyType, resp *http.Response, errType error) error
 		defer resp.Body.Close()
 	}
 
+	// Keep a copy of the raw body, so that it can be reported if it can't be decoded. This happens when an
+	// intermediary (e.g. a gateway returning a 504) answers with a plain-text body instead of the expected XML or JSON
+	rawBody, readErr := io.ReadAll(resp.Body)
+	if readErr == nil {
+		resp.Body = io.NopCloser(bytes.NewReader(rawBody))
+	}
+
 	// if there was an error decoding the body, just return that
 	if err := decodeBody(bodyType, resp, errType); err != nil {
 		util.Logger.Printf("[ParseErr]: unhandled response <--\n%+v\n-->\n", resp)
+		if text := plainTextErrorBody(rawBody); text != "" {
+			return fmt.Errorf("[ParseErr]: error parsing error body for non-200 request: %s: %s (%s)", resp.Status, text, err)
+		}
 		return fmt.Errorf("[ParseErr]: error parsing error body for non-200 request: %s (%+v)", err, resp)
 	}
 
@@ -336,6 +346,19 @@ func ParseErr(bodyType types.BodyType, resp *http.Response, errType error) error
 	}
 
 	return errType
+}
+
+// maxErrorBodyInMessage limits how much of an undecodable error body is included in an error message
+const maxErrorBodyInMessage = 1024
+
+// plainTextErrorBody returns the raw error body trimmed and truncated for use in an error message, or an empty string
+// if there is nothing to show
+func plainTextErrorBody(body []byte) string {
+	text := strings.TrimSpace(string(body))
+	if len(text) > maxErrorBodyInMessage {
+		text = text[:maxErrorBodyInMessage] + "..."
+	}
+	return text
 }
 
 // decodeBody is used to decode a response body of types.BodyType
