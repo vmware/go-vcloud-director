@@ -677,6 +677,12 @@ type NsxtNatRule struct {
 	// before NAT is done.
 	// * BYPASS firewall stage will be skipped.
 	FirewallMatch string `json:"firewallMatch,omitempty"`
+	// PolicyBasedVpnMode controls whether DNAT or NO_DNAT matches only traffic
+	// decrypted from a policy-based VPN (MATCH) or excludes it (BYPASS).
+	PolicyBasedVpnMode string `json:"policyBasedVpnMode,omitempty"`
+	// AppliedTo restricts the rule to the referenced network.
+	AppliedTo *OpenApiReference `json:"appliedTo,omitempty"`
+
 	// Priority helps to select rule with highest priority if an address has multiple NAT rules. A lower value means a
 	// higher precedence for this rule. Maximum value 2147481599
 	Priority *int `json:"priority,omitempty"`
